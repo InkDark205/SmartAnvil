@@ -120,7 +120,7 @@ public final class AnvilAutomation {
 
     private void openAnvil(MinecraftClient client) {
         if (targetAnvil == null) { state = State.SEARCH; return; }
-        if (client.player.getPos().squaredDistanceTo(Vec3d.ofCenter(targetAnvil)) > 25.0) {
+        if (new Vec3d(client.player.getX(), client.player.getY(), client.player.getZ()).squaredDistanceTo(Vec3d.ofCenter(targetAnvil)) > 25.0) {
             state = State.WALK;
             return;
         }
