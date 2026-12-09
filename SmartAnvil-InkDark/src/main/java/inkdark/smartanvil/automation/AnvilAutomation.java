@@ -32,7 +32,7 @@ public final class AnvilAutomation {
     private State state = State.SEARCH;
     private BlockPos targetAnvil;
     private int ticks;
-    private int attemptsWithoutResult;
+    private int resultWaitTicks;
     private boolean pathStartedByUs;
     private boolean leftRefreshUsed;
     private int leftInventoryIndex = -1;
@@ -54,8 +54,7 @@ public final class AnvilAutomation {
         ticks = 0;
 
         if (client.currentScreen != null && !(client.player.currentScreenHandler instanceof AnvilScreenHandler)) {
-            stop(client, true);
-            notify(client, "Automation paused: another screen was opened.");
+            pauseAndDisable(client, "Automation stopped because another screen was opened.");
             return;
         }
 
@@ -168,13 +167,14 @@ public final class AnvilAutomation {
         var inv = client.player.getInventory();
         int bestTarget = -1, bestBook = -1;
         int bestScore = Integer.MIN_VALUE;
-        for (int i = 0; i < inv.size(); i++) {
+        // Only the 36 normal player inventory slots map to AnvilScreenHandler.
+        for (int i = 0; i < Math.min(36, inv.size()); i++) {
             ItemStack target = inv.getStack(i);
             if (target.isEmpty() || target.isOf(Items.ENCHANTED_BOOK)
                     || (!target.isEnchantable() && !target.isDamageable())) continue;
             int lines = target.getEnchantments().getSize();
             if (lines >= cfg.maxEnchantmentLines && !leftRefreshUsed) continue;
-            for (int j = 0; j < inv.size(); j++) {
+            for (int j = 0; j < Math.min(36, inv.size()); j++) {
                 if (i == j) continue;
                 ItemStack book = inv.getStack(j);
                 if (book.isEmpty() || !book.isOf(Items.ENCHANTED_BOOK)) continue;
@@ -196,7 +196,11 @@ public final class AnvilAutomation {
     }
 
     private void moveInventoryToAnvil(MinecraftClient client, AnvilScreenHandler handler, int inventoryIndex, int anvilSlot) {
-        int handlerSlot = inventoryIndex < 9 ? 30 + inventoryIndex : 3 + inventoryIndex - 9;
+        int handlerSlot = inventoryToHandlerSlot(inventoryIndex);
+        if (handlerSlot < 0) {
+            pauseAndDisable(client, "Unsafe inventory slot mapping; no item was moved.");
+            return;
+        }
         client.interactionManager.clickSlot(handler.syncId, handlerSlot, 0, SlotActionType.PICKUP, client.player);
         client.interactionManager.clickSlot(handler.syncId, anvilSlot, 0, SlotActionType.PICKUP, client.player);
     }
@@ -205,23 +209,14 @@ public final class AnvilAutomation {
         if (!(client.player.currentScreenHandler instanceof AnvilScreenHandler handler)) return;
         if (handler.syncId != expectedSyncId) { stop(client, true); return; }
         if (!handler.getSlot(2).hasStack()) {
-            if (++attemptsWithoutResult > 3 && !leftRefreshUsed) {
-                // Return the current left input before selecting a fresh base item.
-                if (handler.getSlot(0).hasStack()) {
-                    client.interactionManager.clickSlot(handler.syncId, 0, 0, SlotActionType.PICKUP, client.player);
-                    int destination = findEmptyInventorySlot(client);
-                    if (destination >= 0) client.interactionManager.clickSlot(handler.syncId,
-                            destination < 9 ? 30 + destination : 3 + destination - 9,
-                            0, SlotActionType.PICKUP, client.player);
-                }
-                leftRefreshUsed = true;
-                attemptsWithoutResult = 0;
-                leftInventoryIndex = -1;
-                rightInventoryIndex = -1;
-                state = State.PREPARE;
+            // Elapsed client ticks are not combine attempts. Never refresh or
+            // return either input merely because time passed.
+            if (++resultWaitTicks >= 100) {
+                pauseAndDisable(client, "The anvil produced no result. Inputs were left untouched; inspect the anvil before restarting.");
             }
             return;
         }
+        resultWaitTicks = 0;
         state = State.TAKE_RESULT;
     }
 
@@ -245,7 +240,7 @@ public final class AnvilAutomation {
                 ? 30 + emptyInventoryIndex : 3 + emptyInventoryIndex - 9;
         client.interactionManager.clickSlot(handler.syncId, emptyHandlerSlot, 0,
                 SlotActionType.PICKUP, client.player);
-        attemptsWithoutResult = 0;
+        resultWaitTicks = 0;
         leftRefreshUsed = false;
         leftInventoryIndex = -1;
         rightInventoryIndex = -1;
@@ -253,10 +248,25 @@ public final class AnvilAutomation {
     }
 
     private int findEmptyInventorySlot(MinecraftClient client) {
-        for (int i = 0; i < client.player.getInventory().size(); i++) {
+        int limit = Math.min(36, client.player.getInventory().size());
+        for (int i = 0; i < limit; i++) {
             if (client.player.getInventory().getStack(i).isEmpty()) return i;
         }
         return -1;
+    }
+
+    /** Maps only main inventory/hotbar indices to AnvilScreenHandler slots. */
+    private int inventoryToHandlerSlot(int inventoryIndex) {
+        if (inventoryIndex < 0 || inventoryIndex >= 36) return -1;
+        return inventoryIndex < 9 ? 30 + inventoryIndex : 3 + inventoryIndex - 9;
+    }
+
+    private void pauseAndDisable(MinecraftClient client, String message) {
+        SmartAnvilConfig.get().enabled = false;
+        SmartAnvilConfig.save();
+        stop(client, true);
+        state = State.PAUSE;
+        notify(client, message);
     }
 
     private boolean startBaritonePath(BlockPos pos) {
