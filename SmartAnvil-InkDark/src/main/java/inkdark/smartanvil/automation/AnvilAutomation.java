@@ -167,7 +167,7 @@ public final class AnvilAutomation {
         int bestScore = Integer.MIN_VALUE;
         for (int i = 0; i < inv.size(); i++) {
             ItemStack target = inv.getStack(i);
-            if (target.isEmpty() || target.isOf(Items.ENCHANTED_BOOK) || target.getEnchantments().isEmpty()) continue;
+            if (target.isEmpty() || target.isOf(Items.ENCHANTED_BOOK)\n                    || (!target.isEnchantable() && !target.isDamageable())) continue;
             int lines = target.getEnchantments().getSize();
             if (lines >= cfg.maxEnchantmentLines && !leftRefreshUsed) continue;
             for (int j = 0; j < inv.size(); j++) {
