@@ -17,7 +17,6 @@ import net.minecraft.util.math.Vec3d;
 
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Method;
-import java.util.Comparator;
 
 /**
  * Client-side, server-authoritative anvil workflow.
@@ -81,14 +80,18 @@ public final class AnvilAutomation {
     private void findAnvil(MinecraftClient client, SmartAnvilConfig cfg) {
         BlockPos origin = client.player.getBlockPos();
         int radius = Math.max(1, Math.min(16, cfg.anvilSearchRadius));
-        targetAnvil = BlockPos.iterateOutwards(origin, radius, radius, radius).stream()
-                .filter(pos -> pos.getSquaredDistance(origin) <= (double) radius * radius)
-                .filter(pos -> {
-                    BlockState s = client.world.getBlockState(pos);
-                    return s.isOf(Blocks.ANVIL) || s.isOf(Blocks.CHIPPED_ANVIL) || s.isOf(Blocks.DAMAGED_ANVIL);
-                })
-                .min(Comparator.comparingDouble(pos -> pos.getSquaredDistance(origin)))
-                .orElse(null);
+        targetAnvil = null;
+        double bestDistance = Double.MAX_VALUE;
+        for (BlockPos pos : BlockPos.iterateOutwards(origin, radius, radius, radius)) {
+            double distance = pos.getSquaredDistance(origin);
+            if (distance > (double) radius * radius || distance >= bestDistance) continue;
+            BlockState blockState = client.world.getBlockState(pos);
+            if (blockState.isOf(Blocks.ANVIL) || blockState.isOf(Blocks.CHIPPED_ANVIL)
+                    || blockState.isOf(Blocks.DAMAGED_ANVIL)) {
+                targetAnvil = pos.toImmutable();
+                bestDistance = distance;
+            }
+        }
         if (targetAnvil == null) {
             state = State.PAUSE;
             notify(client, "No anvil found within " + radius + " blocks. Automation stopped.");
@@ -177,7 +180,7 @@ public final class AnvilAutomation {
                 if (cfg.mode == SmartAnvilConfig.Mode.PRIORITY) {
                     String csv = cfg.enchantmentPriorityCsv == null ? "" : cfg.enchantmentPriorityCsv;
                     String id = stored.getEnchantments().stream().findFirst()
-                            .flatMap(e -> e.getKey()).map(Object::toString).orElse("");
+                            .flatMap(e -> e.getKey()).map(key -> key.getValue().toString()).orElse("");
                     int rank = csv.indexOf(id);
                     score += rank < 0 ? 0 : 10000 - rank;
                 }
