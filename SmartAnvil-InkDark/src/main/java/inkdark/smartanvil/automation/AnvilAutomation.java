@@ -278,7 +278,18 @@ public final class AnvilAutomation {
             Class<?> api = Class.forName("baritone.api.BaritoneAPI");
             Object provider = api.getMethod("getProvider").invoke(null);
             Object baritone = provider.getClass().getMethod("getPrimaryBaritone").invoke(provider);
+            // Never replace a route or active custom goal owned by the user/another mod.
+            Object pathing = baritone.getClass().getMethod("getPathingBehavior").invoke(baritone);
+            Object isPathing = pathing.getClass().getMethod("isPathing").invoke(pathing);
+            if (Boolean.TRUE.equals(isPathing)) return false;
             Object process = baritone.getClass().getMethod("getCustomGoalProcess").invoke(baritone);
+            try {
+                Object active = process.getClass().getMethod("isActive").invoke(process);
+                if (Boolean.TRUE.equals(active)) return false;
+            } catch (NoSuchMethodException ignored) {
+                // If this Baritone version exposes no active-state query, pathing
+                // state above is still checked before issuing our custom goal.
+            }
             Class<?> goalClass = Class.forName("baritone.api.pathing.goals.GoalBlock");
             Constructor<?> constructor = goalClass.getConstructor(int.class, int.class, int.class);
             Object goal = constructor.newInstance(pos.getX(), pos.getY(), pos.getZ());
