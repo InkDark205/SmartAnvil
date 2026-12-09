@@ -4,6 +4,7 @@ import inkdark.smartanvil.config.SmartAnvilConfig;
 import net.minecraft.client.gui.DrawContext;
 import net.minecraft.client.gui.screen.Screen;
 import net.minecraft.client.gui.widget.ButtonWidget;
+import net.minecraft.client.gui.widget.SliderWidget;
 import net.minecraft.text.Text;
 
 public final class SmartAnvilConfigScreen extends Screen {
@@ -23,12 +24,26 @@ public final class SmartAnvilConfigScreen extends Screen {
         int left = width / 2 - 155;
         int y = 52;
 
-        // Master ON/OFF switch is deliberately the first control and defaults OFF.
         addDrawableChild(ButtonWidget.builder(enabledLabel(), button -> {
             cfg.enabled = !cfg.enabled;
             button.setMessage(enabledLabel());
             SmartAnvilConfig.save();
         }).dimensions(left, y, 310, 20).build());
+
+        y += 27;
+        addDrawableChild(new SliderWidget(left, y, 310, 20,
+                radiusLabel(), (cfg.anvilSearchRadius - 1) / 15.0) {
+            @Override
+            protected void updateMessage() {
+                setMessage(radiusLabel());
+            }
+
+            @Override
+            protected void applyValue() {
+                cfg.anvilSearchRadius = 1 + (int) Math.round(value * 15.0);
+                SmartAnvilConfig.save();
+            }
+        });
 
         y += 27;
         addDrawableChild(ButtonWidget.builder(modeLabel(), button -> {
@@ -97,6 +112,10 @@ public final class SmartAnvilConfigScreen extends Screen {
         return Text.literal("Smart Anvil automation: " + (cfg.enabled ? "ON" : "OFF"));
     }
 
+    private Text radiusLabel() {
+        return Text.literal("Anvil search radius: " + cfg.anvilSearchRadius + " blocks");
+    }
+
     private Text modeLabel() {
         return Text.literal("Mode: " + cfg.mode + " (click to switch)");
     }
@@ -127,9 +146,6 @@ public final class SmartAnvilConfigScreen extends Screen {
 
     @Override
     public void render(DrawContext context, int mouseX, int mouseY, float delta) {
-        // Avoid renderBackground(): its blur pass can be requested twice in one frame
-        // on 1.21.11, causing IllegalStateException: Can only blur once per frame.
-        // A solid fill keeps this settings screen independent of the blur pipeline.
         context.fill(0, 0, width, height, 0xE0101010);
         context.drawCenteredTextWithShadow(textRenderer, title, width / 2, 18, 0xFFFFFF);
         context.drawCenteredTextWithShadow(
@@ -143,8 +159,6 @@ public final class SmartAnvilConfigScreen extends Screen {
     @Override
     public void close() {
         SmartAnvilConfig.save();
-        if (client != null) {
-            client.setScreen(parent);
-        }
+        if (client != null) client.setScreen(parent);
     }
 }
