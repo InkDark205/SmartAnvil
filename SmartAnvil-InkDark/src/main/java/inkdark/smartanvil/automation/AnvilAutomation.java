@@ -230,7 +230,17 @@ public final class AnvilAutomation {
             notify(client, "Not enough XP: need " + cost + " levels; output was left untouched.");
             return;
         }
+        int emptyInventoryIndex = findEmptyInventorySlot(client);
+        if (emptyInventoryIndex < 0) {
+            state = State.PAUSE;
+            notify(client, "Inventory is full; output was not taken.");
+            return;
+        }
         client.interactionManager.clickSlot(handler.syncId, 2, 0, SlotActionType.PICKUP, client.player);
+        int emptyHandlerSlot = emptyInventoryIndex < 9
+                ? 30 + emptyInventoryIndex : 3 + emptyInventoryIndex - 9;
+        client.interactionManager.clickSlot(handler.syncId, emptyHandlerSlot, 0,
+                SlotActionType.PICKUP, client.player);
         attemptsWithoutResult = 0;
         leftRefreshUsed = false;
         leftInventoryIndex = -1;
