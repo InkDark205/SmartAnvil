@@ -17,7 +17,7 @@ public final class SmartAnvilConfig {
 
     public enum Mode { SMART, PRIORITY }
     public enum SidePriority { LEFT, RIGHT }
-    public enum RemovalMode { DROP, CHEST }
+    public enum RemovalMode { NONE, CHEST, DROP }
 
     /** Master switch for Smart Anvil automation; OFF by default for safety. */
     public boolean enabled = false;
@@ -25,7 +25,8 @@ public final class SmartAnvilConfig {
     public int anvilSearchRadius = 8;
     public Mode mode = Mode.SMART;
     public SidePriority sidePriority = SidePriority.LEFT;
-    public RemovalMode removalMode = RemovalMode.DROP;
+    /** Item removal is opt-in; never drop items by default. */
+    public RemovalMode removalMode = RemovalMode.NONE;
     public int actionDelayTicks = 4;
     public int maxEnchantmentLines = 6;
     public int maxTotalEnchantmentLevels = 100;
@@ -69,7 +70,7 @@ public final class SmartAnvilConfig {
         maxTotalEnchantmentLevels = Math.max(1, Math.min(1000, maxTotalEnchantmentLevels));
         if (mode == null) mode = Mode.SMART;
         if (sidePriority == null) sidePriority = SidePriority.LEFT;
-        if (removalMode == null) removalMode = RemovalMode.DROP;
+        if (removalMode == null) removalMode = RemovalMode.NONE;
         if (enchantmentPriorityCsv == null) enchantmentPriorityCsv = "";
     }
 }
