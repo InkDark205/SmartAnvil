@@ -83,7 +83,7 @@ public final class AnvilAutomation {
         targetAnvil = null;
         double bestDistance = Double.MAX_VALUE;
         for (BlockPos pos : BlockPos.iterateOutwards(origin, radius, radius, radius)) {
-            double distance = pos.getSquaredDistance(origin);
+            double dx = pos.getX() - origin.getX();\n            double dy = pos.getY() - origin.getY();\n            double dz = pos.getZ() - origin.getZ();\n            double distance = dx * dx + dy * dy + dz * dz;
             if (distance > (double) radius * radius || distance >= bestDistance) continue;
             BlockState blockState = client.world.getBlockState(pos);
             if (blockState.isOf(Blocks.ANVIL) || blockState.isOf(Blocks.CHIPPED_ANVIL)
@@ -104,7 +104,7 @@ public final class AnvilAutomation {
 
     private void walkToAnvil(MinecraftClient client) {
         if (targetAnvil == null) { state = State.SEARCH; return; }
-        double distance = client.player.getPos().squaredDistanceTo(Vec3d.ofCenter(targetAnvil));
+        double distance = new Vec3d(client.player.getX(), client.player.getY(), client.player.getZ()).squaredDistanceTo(Vec3d.ofCenter(targetAnvil));
         if (distance <= 16.0) {
             cancelOwnedPath();
             state = State.OPEN;
