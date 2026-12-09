@@ -236,8 +236,12 @@ public final class AnvilAutomation {
             return;
         }
         client.interactionManager.clickSlot(handler.syncId, 2, 0, SlotActionType.PICKUP, client.player);
-        int emptyHandlerSlot = emptyInventoryIndex < 9
-                ? 30 + emptyInventoryIndex : 3 + emptyInventoryIndex - 9;
+        int emptyHandlerSlot = inventoryToHandlerSlot(emptyInventoryIndex);
+        if (emptyHandlerSlot < 0) {
+            // This is checked before clicking the output so the result remains safe.
+            pauseAndDisable(client, "Unsafe output destination; output was not taken.");
+            return;
+        }
         client.interactionManager.clickSlot(handler.syncId, emptyHandlerSlot, 0,
                 SlotActionType.PICKUP, client.player);
         resultWaitTicks = 0;
