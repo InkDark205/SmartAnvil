@@ -141,8 +141,7 @@ public final class AnvilAutomation {
         if (!handler.getSlot(0).hasStack() && !handler.getSlot(1).hasStack()) {
             int[] pair = choosePair(client, cfg);
             if (pair == null) {
-                state = State.PAUSE;
-                notify(client, "No safe enchantment item/book pair found in inventory.");
+                pauseAndDisable(client, "No safe enchantment item/book pair found. No items were moved.");
                 return;
             }
             leftInventoryIndex = pair[0];
@@ -153,7 +152,10 @@ public final class AnvilAutomation {
         if (handler.getSlot(0).hasStack() && !handler.getSlot(1).hasStack()) {
             if (rightInventoryIndex < 0) {
                 int[] pair = choosePair(client, cfg);
-                if (pair == null) { state = State.PAUSE; return; }
+                if (pair == null) {
+                    pauseAndDisable(client, "No safe enchantment book found for the item in the left slot. Inputs were left untouched.");
+                    return;
+                }
                 rightInventoryIndex = pair[1];
             }
             moveInventoryToAnvil(client, handler, rightInventoryIndex, 1);
@@ -225,23 +227,21 @@ public final class AnvilAutomation {
         if (!handler.getSlot(2).hasStack()) { state = State.WAIT_RESULT; return; }
         int cost = handler.getLevelCost();
         if (cfg.requireEnoughExperience && client.player.experienceLevel < cost) {
-            state = State.PAUSE;
-            notify(client, "Not enough XP: need " + cost + " levels; output was left untouched.");
+            pauseAndDisable(client, "Not enough XP: need " + cost + " levels; output was left untouched.");
             return;
         }
         int emptyInventoryIndex = findEmptyInventorySlot(client);
         if (emptyInventoryIndex < 0) {
-            state = State.PAUSE;
-            notify(client, "Inventory is full; output was not taken.");
+            pauseAndDisable(client, "Inventory is full; output was not taken.");
             return;
         }
-        client.interactionManager.clickSlot(handler.syncId, 2, 0, SlotActionType.PICKUP, client.player);
         int emptyHandlerSlot = inventoryToHandlerSlot(emptyInventoryIndex);
         if (emptyHandlerSlot < 0) {
-            // This is checked before clicking the output so the result remains safe.
+            // Validate the destination before clicking the output.
             pauseAndDisable(client, "Unsafe output destination; output was not taken.");
             return;
         }
+        client.interactionManager.clickSlot(handler.syncId, 2, 0, SlotActionType.PICKUP, client.player);
         client.interactionManager.clickSlot(handler.syncId, emptyHandlerSlot, 0,
                 SlotActionType.PICKUP, client.player);
         resultWaitTicks = 0;
