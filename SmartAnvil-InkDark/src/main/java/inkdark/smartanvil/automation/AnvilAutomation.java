@@ -83,7 +83,10 @@ public final class AnvilAutomation {
         targetAnvil = null;
         double bestDistance = Double.MAX_VALUE;
         for (BlockPos pos : BlockPos.iterateOutwards(origin, radius, radius, radius)) {
-            double dx = pos.getX() - origin.getX();\n            double dy = pos.getY() - origin.getY();\n            double dz = pos.getZ() - origin.getZ();\n            double distance = dx * dx + dy * dy + dz * dz;
+            double dx = pos.getX() - origin.getX();
+            double dy = pos.getY() - origin.getY();
+            double dz = pos.getZ() - origin.getZ();
+            double distance = dx * dx + dy * dy + dz * dz;
             if (distance > (double) radius * radius || distance >= bestDistance) continue;
             BlockState blockState = client.world.getBlockState(pos);
             if (blockState.isOf(Blocks.ANVIL) || blockState.isOf(Blocks.CHIPPED_ANVIL)
@@ -167,7 +170,8 @@ public final class AnvilAutomation {
         int bestScore = Integer.MIN_VALUE;
         for (int i = 0; i < inv.size(); i++) {
             ItemStack target = inv.getStack(i);
-            if (target.isEmpty() || target.isOf(Items.ENCHANTED_BOOK)\n                    || (!target.isEnchantable() && !target.isDamageable())) continue;
+            if (target.isEmpty() || target.isOf(Items.ENCHANTED_BOOK)
+                    || (!target.isEnchantable() && !target.isDamageable())) continue;
             int lines = target.getEnchantments().getSize();
             if (lines >= cfg.maxEnchantmentLines && !leftRefreshUsed) continue;
             for (int j = 0; j < inv.size(); j++) {
