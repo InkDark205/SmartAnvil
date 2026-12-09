@@ -21,6 +21,8 @@ public final class SmartAnvilConfig {
 
     /** Master switch for Smart Anvil automation; OFF by default for safety. */
     public boolean enabled = false;
+    /** Maximum block distance used by the future anvil locator. */
+    public int anvilSearchRadius = 8;
     public Mode mode = Mode.SMART;
     public SidePriority sidePriority = SidePriority.LEFT;
     public RemovalMode removalMode = RemovalMode.DROP;
@@ -44,6 +46,7 @@ public final class SmartAnvilConfig {
                 }
             } else save();
             INSTANCE.sanitize();
+            save();
         } catch (Exception e) {
             System.err.println("[SmartAnvil] Could not load config; using safe defaults: " + e.getMessage());
             INSTANCE = new SmartAnvilConfig();
@@ -60,6 +63,7 @@ public final class SmartAnvilConfig {
     }
 
     private void sanitize() {
+        anvilSearchRadius = Math.max(1, Math.min(16, anvilSearchRadius));
         actionDelayTicks = Math.max(1, Math.min(40, actionDelayTicks));
         maxEnchantmentLines = Math.max(1, Math.min(30, maxEnchantmentLines));
         maxTotalEnchantmentLevels = Math.max(1, Math.min(1000, maxTotalEnchantmentLevels));
