@@ -185,16 +185,30 @@ public final class AnvilAutomation {
                 int score = stored.getSize() * 100 - lines * 5 - i;
                 if (cfg.mode == SmartAnvilConfig.Mode.PRIORITY) {
                     String csv = cfg.enchantmentPriorityCsv == null ? "" : cfg.enchantmentPriorityCsv;
-                    String id = stored.getEnchantments().stream().findFirst()
-                            .flatMap(e -> e.getKey()).map(key -> key.getValue().toString()).orElse("");
-                    int rank = csv.indexOf(id);
-                    score += rank < 0 ? 0 : 10000 - rank;
+                    // Rank every enchantment on the book by exact registry ID.
+                    // The best (lowest) configured rank determines the book's priority.
+                    int rank = stored.getEnchantments().stream()
+                            .map(entry -> entry.getKey().map(key -> key.getValue().toString()).orElse(""))
+                            .mapToInt(id -> priorityRank(csv, id))
+                            .filter(value -> value >= 0)
+                            .min().orElse(-1);
+                    score += rank < 0 ? 0 : 10000 - rank * 100;
                 }
                 if (score > bestScore) { bestScore = score; bestTarget = i; bestBook = j; }
             }
         }
         if (bestTarget < 0) return null;
         return new int[]{bestTarget, bestBook};
+    }
+
+    /** Returns the zero-based exact-match rank in the configured comma-separated priority list. */
+    private int priorityRank(String csv, String enchantmentId) {
+        if (enchantmentId == null || enchantmentId.isBlank()) return -1;
+        String[] entries = csv.split(",");
+        for (int i = 0; i < entries.length; i++) {
+            if (enchantmentId.equals(entries[i].trim())) return i;
+        }
+        return -1;
     }
 
     private void moveInventoryToAnvil(MinecraftClient client, AnvilScreenHandler handler, int inventoryIndex, int anvilSlot) {
