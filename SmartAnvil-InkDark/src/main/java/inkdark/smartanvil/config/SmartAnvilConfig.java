@@ -30,7 +30,7 @@ public final class SmartAnvilConfig {
     public int actionDelayTicks = 4;
     public int maxEnchantmentLines = 6;
     /** Maximum distinct enchantment IDs allowed on a book candidate; higher-count books are ignored, never deleted. */
-    public int maxBookEnchantments = 2;
+    public int maxBookEnchantments = 4;
     public int maxTotalEnchantmentLevels = 100;
     public boolean autoRemoveMaxedBooks = false;
     public boolean preserveCompatibleEnchantments = true;
