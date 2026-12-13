@@ -34,7 +34,7 @@ public final class AnvilAutomation {
     private enum State {
         SEARCH, WALK, OPEN, PREPARE, WAIT_RESULT, TAKE_RESULT,
         ARMOR_TO_INVENTORY, OPEN_INVENTORY_TO_RESTORE, RESTORE_ARMOR,
-        PAUSE
+        DROP_UNMERGEABLE_BOOK, VERIFY_BOOK_DROP, PAUSE
     }
     private static final AnvilAutomation INSTANCE = new AnvilAutomation();
 
@@ -51,6 +51,7 @@ public final class AnvilAutomation {
     private int armorInventoryIndex = -1;
     private int resultInventoryIndex = -1;
     private boolean pendingBookMerge;
+    private int pendingDropInventoryIndex = -1;
     private String lastNotice = "";
 
     private AnvilAutomation() {}
@@ -84,6 +85,8 @@ public final class AnvilAutomation {
             case ARMOR_TO_INVENTORY -> moveEquippedArmorToInventory(client);
             case OPEN_INVENTORY_TO_RESTORE -> openInventoryToRestore(client);
             case RESTORE_ARMOR -> restoreEquippedArmor(client);
+            case DROP_UNMERGEABLE_BOOK -> dropUnmergeableBook(client, cfg);
+            case VERIFY_BOOK_DROP -> verifyBookDrop(client);
             case PAUSE -> { }
         }
     }
@@ -178,14 +181,20 @@ public final class AnvilAutomation {
         if (handler.syncId != expectedSyncId) { stop(client, true); return; }
 
         if (!handler.getSlot(0).hasStack() && !handler.getSlot(1).hasStack()) {
-            // Consolidate books, but never throw completed books away.
-            // A book at the completion threshold remains safely in inventory.
+            // First attempt every valid book-to-book merge. Only when no further
+            // merge exists may a completed (6+ line) book be dropped.
             int[] bookPair = chooseBookPair(client, cfg);
             if (bookPair != null) {
                 pendingBookMerge = true;
                 leftInventoryIndex = bookPair[0];
                 rightInventoryIndex = bookPair[1];
                 moveInventoryToAnvil(client, handler, leftInventoryIndex, 0);
+                return;
+            }
+            int completedBook = findUnmergeableCompletedBook(client, cfg);
+            if (completedBook >= 0) {
+                pendingDropInventoryIndex = completedBook;
+                state = State.DROP_UNMERGEABLE_BOOK;
                 return;
             }
 
@@ -307,6 +316,59 @@ public final class AnvilAutomation {
             }
         }
         return count;
+    }
+
+    /**
+     * Finds only completed enchanted books (at least the configured line count)
+     * after chooseBookPair has proved that no valid book-to-book merge remains.
+     */
+    private int findUnmergeableCompletedBook(MinecraftClient client, SmartAnvilConfig cfg) {
+        var inventory = client.player.getInventory();
+        for (int i = 0; i < Math.min(36, inventory.size()); i++) {
+            ItemStack stack = inventory.getStack(i);
+            if (!stack.isOf(Items.ENCHANTED_BOOK)) continue;
+            var data = stack.get(net.minecraft.component.DataComponentTypes.STORED_ENCHANTMENTS);
+            if (data != null && data.getSize() >= cfg.maxEnchantmentLines) return i;
+        }
+        return -1;
+    }
+
+    private void dropUnmergeableBook(MinecraftClient client, SmartAnvilConfig cfg) {
+        if (!(client.player.currentScreenHandler instanceof AnvilScreenHandler handler)
+                || pendingDropInventoryIndex < 0 || pendingDropInventoryIndex >= 36) {
+            pauseAndDisable(client, "Cannot safely drop completed book: inventory/anvil handler unavailable.");
+            return;
+        }
+        ItemStack candidate = client.player.getInventory().getStack(pendingDropInventoryIndex);
+        var data = candidate.get(net.minecraft.component.DataComponentTypes.STORED_ENCHANTMENTS);
+        if (!candidate.isOf(Items.ENCHANTED_BOOK) || data == null
+                || data.getSize() < cfg.maxEnchantmentLines
+                || chooseBookPair(client, cfg) != null) {
+            pendingDropInventoryIndex = -1;
+            state = State.PREPARE;
+            return;
+        }
+        int slot = inventoryToHandlerSlot(pendingDropInventoryIndex);
+        if (slot < 0 || !handler.getSlot(slot).getStack().isOf(Items.ENCHANTED_BOOK)) {
+            pauseAndDisable(client, "Completed-book drop cancelled: inventory slot mapping could not be verified.");
+            return;
+        }
+        client.interactionManager.clickSlot(handler.syncId, slot, 1, SlotActionType.THROW, client.player);
+        state = State.VERIFY_BOOK_DROP;
+    }
+
+    private void verifyBookDrop(MinecraftClient client) {
+        if (pendingDropInventoryIndex < 0 || pendingDropInventoryIndex >= 36) {
+            pauseAndDisable(client, "Could not verify completed-book drop; automation stopped.");
+            return;
+        }
+        if (!client.player.getInventory().getStack(pendingDropInventoryIndex).isEmpty()) {
+            pauseAndDisable(client, "Server did not confirm completed-book drop; remaining book was kept.");
+            return;
+        }
+        pendingDropInventoryIndex = -1;
+        notify(client, "Dropped one completed enchanted book: no valid book merge remains.");
+        state = State.PREPARE;
     }
 
     private int[] choosePair(MinecraftClient client, SmartAnvilConfig cfg) {
