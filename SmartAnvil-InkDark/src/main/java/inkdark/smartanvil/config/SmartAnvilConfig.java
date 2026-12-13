@@ -22,7 +22,7 @@ public final class SmartAnvilConfig {
     /** Master switch for Smart Anvil automation; OFF by default for safety. */
     public boolean enabled = false;
     /** Config schema version used for one-time migrations. */
-    public int configVersion = 1;
+    public int configVersion = 0;
     /** Maximum block distance used by the future anvil locator. */
     public int anvilSearchRadius = 8;
     public Mode mode = Mode.SMART;
