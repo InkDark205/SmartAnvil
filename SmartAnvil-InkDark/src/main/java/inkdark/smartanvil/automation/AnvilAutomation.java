@@ -265,7 +265,7 @@ public final class AnvilAutomation {
         List<RegistryEntry<Enchantment>> applicable = new ArrayList<>();
         List<RegistryEntry<Enchantment>> existing =
                 new ArrayList<>(target.getEnchantments().getEnchantments());
-        for (RegistryEntry<Enchantment> enchantment : storedEnchantments.getEnchantments()) {
+        for (RegistryEntry<Enchantment> enchantment : storedEnchantments) {
             String id = enchantment.getKey().map(key -> key.getValue().toString()).orElse("");
             if (id.isBlank()) continue;
             if (!enchantment.value().isAcceptableItem(target)) continue;
