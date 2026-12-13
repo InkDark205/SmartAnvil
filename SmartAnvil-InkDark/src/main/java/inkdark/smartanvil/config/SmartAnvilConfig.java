@@ -29,6 +29,8 @@ public final class SmartAnvilConfig {
     public RemovalMode removalMode = RemovalMode.NONE;
     public int actionDelayTicks = 4;
     public int maxEnchantmentLines = 6;
+    /** Maximum distinct enchantment IDs allowed on a book candidate; higher-count books are ignored, never deleted. */
+    public int maxBookEnchantments = 2;
     public int maxTotalEnchantmentLevels = 100;
     public boolean autoRemoveMaxedBooks = false;
     public boolean preserveCompatibleEnchantments = true;
@@ -67,6 +69,7 @@ public final class SmartAnvilConfig {
         anvilSearchRadius = Math.max(1, Math.min(16, anvilSearchRadius));
         actionDelayTicks = Math.max(1, Math.min(40, actionDelayTicks));
         maxEnchantmentLines = Math.max(1, Math.min(30, maxEnchantmentLines));
+        maxBookEnchantments = Math.max(1, Math.min(16, maxBookEnchantments));
         maxTotalEnchantmentLevels = Math.max(1, Math.min(1000, maxTotalEnchantmentLevels));
         if (mode == null) mode = Mode.SMART;
         if (sidePriority == null) sidePriority = SidePriority.LEFT;
