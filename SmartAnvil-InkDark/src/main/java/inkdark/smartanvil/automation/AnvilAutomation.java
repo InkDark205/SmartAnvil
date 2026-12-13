@@ -286,6 +286,9 @@ public final class AnvilAutomation {
             net.minecraft.component.type.ItemEnchantmentsComponent right) {
         List<RegistryEntry<Enchantment>> existing = new ArrayList<>(left.getEnchantments());
         for (RegistryEntry<Enchantment> enchantment : right.getEnchantments()) {
+            String enchantmentId = enchantment.getKey()
+                    .map(key -> key.getValue().toString()).orElse("");
+            if (enchantmentId.isBlank()) continue;
             int leftLevel = left.getLevel(enchantment);
             int rightLevel = right.getLevel(enchantment);
             if (leftLevel > 0) {
@@ -306,7 +309,9 @@ public final class AnvilAutomation {
         int count = left.getSize();
         List<RegistryEntry<Enchantment>> existing = new ArrayList<>(left.getEnchantments());
         for (RegistryEntry<Enchantment> enchantment : right.getEnchantments()) {
-            if (left.getLevel(enchantment) > 0) continue;
+            String enchantmentId = enchantment.getKey()
+                    .map(key -> key.getValue().toString()).orElse("");
+            if (enchantmentId.isBlank() || left.getLevel(enchantment) > 0) continue;
             if (EnchantmentHelper.isCompatible(existing, enchantment)) {
                 existing.add(enchantment);
                 count++;
