@@ -33,7 +33,8 @@ import java.lang.reflect.Method;
 public final class AnvilAutomation {
     private enum State {
         SEARCH, WALK, OPEN, PREPARE, WAIT_RESULT, TAKE_RESULT,
-        ARMOR_TO_INVENTORY, OPEN_INVENTORY_TO_RESTORE, RESTORE_ARMOR, PAUSE
+        ARMOR_TO_INVENTORY, OPEN_INVENTORY_TO_RESTORE, RESTORE_ARMOR,
+        DROP_MAXED_BOOK, VERIFY_MAXED_BOOK_DROP, PAUSE
     }
     private static final AnvilAutomation INSTANCE = new AnvilAutomation();
 
@@ -49,6 +50,8 @@ public final class AnvilAutomation {
     private int equippedArmorSlot = -1;
     private int armorInventoryIndex = -1;
     private int resultInventoryIndex = -1;
+    private int pendingDropInventoryIndex = -1;
+    private boolean pendingBookMerge;
     private String lastNotice = "";
 
     private AnvilAutomation() {}
@@ -82,6 +85,8 @@ public final class AnvilAutomation {
             case ARMOR_TO_INVENTORY -> moveEquippedArmorToInventory(client);
             case OPEN_INVENTORY_TO_RESTORE -> openInventoryToRestore(client);
             case RESTORE_ARMOR -> restoreEquippedArmor(client);
+            case DROP_MAXED_BOOK -> dropMaxedBook(client);
+            case VERIFY_MAXED_BOOK_DROP -> verifyMaxedBookDrop(client);
             case PAUSE -> { }
         }
     }
@@ -176,6 +181,25 @@ public final class AnvilAutomation {
         if (handler.syncId != expectedSyncId) { stop(client, true); return; }
 
         if (!handler.getSlot(0).hasStack() && !handler.getSlot(1).hasStack()) {
+            // First consolidate enchanted books with other books. The merged book
+            // remains in inventory until it reaches the configured line threshold.
+            if (cfg.autoRemoveMaxedBooks) {
+                int maxedIndex = findMaxedBookInventoryIndex(client, cfg);
+                if (maxedIndex >= 0) {
+                    pendingDropInventoryIndex = maxedIndex;
+                    state = State.DROP_MAXED_BOOK;
+                    return;
+                }
+            }
+            int[] bookPair = chooseBookPair(client, cfg);
+            if (bookPair != null) {
+                pendingBookMerge = true;
+                leftInventoryIndex = bookPair[0];
+                rightInventoryIndex = bookPair[1];
+                moveInventoryToAnvil(client, handler, leftInventoryIndex, 0);
+                return;
+            }
+
             int[] pair = choosePair(client, cfg);
             if (pair == null) {
                 int armorSlot = findEligibleEquippedArmorSlot(client, cfg);
@@ -189,6 +213,7 @@ public final class AnvilAutomation {
                         : "No safe item/book pair found in inventory or removable equipped armor. No items were moved.");
                 return;
             }
+            pendingBookMerge = false;
             leftInventoryIndex = pair[0];
             rightInventoryIndex = pair[1];
             moveInventoryToAnvil(client, handler, leftInventoryIndex, 0);
@@ -196,6 +221,10 @@ public final class AnvilAutomation {
         }
         if (handler.getSlot(0).hasStack() && !handler.getSlot(1).hasStack()) {
             if (rightInventoryIndex < 0) {
+                if (pendingBookMerge) {
+                    pauseAndDisable(client, "Book merge lost its second input reference; left book was left untouched.");
+                    return;
+                }
                 int[] pair = choosePair(client, cfg);
                 if (pair == null) {
                     pauseAndDisable(client, "No safe enchantment book found for the item in the left slot. Inputs were left untouched.");
@@ -203,11 +232,137 @@ public final class AnvilAutomation {
                 }
                 rightInventoryIndex = pair[1];
             }
+            ItemStack rightInput = client.player.getInventory().getStack(rightInventoryIndex);
+            if (pendingBookMerge && (rightInput.isEmpty() || !rightInput.isOf(Items.ENCHANTED_BOOK))) {
+                pauseAndDisable(client, "Second book is no longer in its expected inventory slot. Left book was left untouched.");
+                return;
+            }
             moveInventoryToAnvil(client, handler, rightInventoryIndex, 1);
             state = State.WAIT_RESULT;
             return;
         }
         state = State.WAIT_RESULT;
+    }
+
+    /**
+     * Selects two enchanted books that can contribute at least one enchantment
+     * improvement when combined. The right-hand/source book obeys the clutter
+     * limit; a growing left-hand book may exceed that limit up to the completion
+     * threshold so it can be consolidated over multiple anvil operations.
+     */
+    private int[] chooseBookPair(MinecraftClient client, SmartAnvilConfig cfg) {
+        var inventory = client.player.getInventory();
+        int bestLeft = -1, bestRight = -1, bestScore = Integer.MIN_VALUE;
+        for (int left = 0; left < Math.min(36, inventory.size()); left++) {
+            ItemStack leftBook = inventory.getStack(left);
+            var leftData = leftBook.get(net.minecraft.component.DataComponentTypes.STORED_ENCHANTMENTS);
+            if (leftBook.isEmpty() || !leftBook.isOf(Items.ENCHANTED_BOOK)
+                    || leftData == null || leftData.isEmpty()
+                    || leftData.getSize() >= cfg.maxEnchantmentLines) continue;
+
+            for (int right = 0; right < Math.min(36, inventory.size()); right++) {
+                if (left == right) continue;
+                ItemStack rightBook = inventory.getStack(right);
+                var rightData = rightBook.get(net.minecraft.component.DataComponentTypes.STORED_ENCHANTMENTS);
+                if (rightBook.isEmpty() || !rightBook.isOf(Items.ENCHANTED_BOOK)
+                        || rightData == null || rightData.isEmpty()
+                        || rightData.getSize() > cfg.maxBookEnchantments) continue;
+                if (!hasUsefulBookMerge(leftData, rightData)) continue;
+
+                int estimatedLines = estimateMergedBookLines(leftData, rightData);
+                int score = estimatedLines * 100 + leftData.getSize() * 10 + rightData.getSize();
+                if (score > bestScore) {
+                    bestScore = score;
+                    bestLeft = left;
+                    bestRight = right;
+                }
+            }
+        }
+        return bestLeft < 0 ? null : new int[]{bestLeft, bestRight};
+    }
+
+    private boolean hasUsefulBookMerge(
+            net.minecraft.component.type.ItemEnchantmentsComponent left,
+            net.minecraft.component.type.ItemEnchantmentsComponent right) {
+        List<RegistryEntry<Enchantment>> existing = new ArrayList<>(left.getEnchantments());
+        for (RegistryEntry<Enchantment> enchantment : right.getEnchantments()) {
+            int leftLevel = left.getLevel(enchantment);
+            int rightLevel = right.getLevel(enchantment);
+            if (leftLevel > 0) {
+                int resultingLevel = leftLevel == rightLevel
+                        ? Math.min(leftLevel + 1, enchantment.value().getMaxLevel())
+                        : Math.max(leftLevel, rightLevel);
+                if (resultingLevel > leftLevel) return true;
+            } else if (EnchantmentHelper.isCompatible(existing, enchantment)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private int estimateMergedBookLines(
+            net.minecraft.component.type.ItemEnchantmentsComponent left,
+            net.minecraft.component.type.ItemEnchantmentsComponent right) {
+        int count = left.getSize();
+        List<RegistryEntry<Enchantment>> existing = new ArrayList<>(left.getEnchantments());
+        for (RegistryEntry<Enchantment> enchantment : right.getEnchantments()) {
+            if (left.getLevel(enchantment) > 0) continue;
+            if (EnchantmentHelper.isCompatible(existing, enchantment)) {
+                existing.add(enchantment);
+                count++;
+            }
+        }
+        return count;
+    }
+
+    private int findMaxedBookInventoryIndex(MinecraftClient client, SmartAnvilConfig cfg) {
+        var inventory = client.player.getInventory();
+        for (int i = 0; i < Math.min(36, inventory.size()); i++) {
+            ItemStack stack = inventory.getStack(i);
+            if (!stack.isOf(Items.ENCHANTED_BOOK)) continue;
+            var stored = stack.get(net.minecraft.component.DataComponentTypes.STORED_ENCHANTMENTS);
+            if (stored != null && stored.getSize() >= cfg.maxEnchantmentLines) return i;
+        }
+        return -1;
+    }
+
+    /** Drops only the explicitly configured max-line enchanted book, never any other stack. */
+    private void dropMaxedBook(MinecraftClient client) {
+        if (!(client.player.currentScreenHandler instanceof AnvilScreenHandler handler)
+                || pendingDropInventoryIndex < 0 || pendingDropInventoryIndex >= 36) {
+            pauseAndDisable(client, "Cannot safely drop maxed book: anvil inventory handler or target slot is unavailable.");
+            return;
+        }
+        ItemStack stack = client.player.getInventory().getStack(pendingDropInventoryIndex);
+        var stored = stack.get(net.minecraft.component.DataComponentTypes.STORED_ENCHANTMENTS);
+        if (!stack.isOf(Items.ENCHANTED_BOOK) || stored == null
+                || stored.getSize() < SmartAnvilConfig.get().maxEnchantmentLines) {
+            pauseAndDisable(client, "Maxed-book drop cancelled because the target slot no longer contains a qualifying book.");
+            return;
+        }
+        int handlerSlot = inventoryToHandlerSlot(pendingDropInventoryIndex);
+        if (handlerSlot < 0 || !handler.getSlot(handlerSlot).getStack().isOf(Items.ENCHANTED_BOOK)) {
+            pauseAndDisable(client, "Maxed-book drop cancelled because the inventory slot mapping could not be verified.");
+            return;
+        }
+        client.interactionManager.clickSlot(handler.syncId, handlerSlot, 1, SlotActionType.THROW, client.player);
+        state = State.VERIFY_MAXED_BOOK_DROP;
+    }
+
+    private void verifyMaxedBookDrop(MinecraftClient client) {
+        if (pendingDropInventoryIndex < 0 || pendingDropInventoryIndex >= 36) {
+            pauseAndDisable(client, "Maxed-book drop could not be verified; automation stopped.");
+            return;
+        }
+        if (!client.player.getInventory().getStack(pendingDropInventoryIndex).isEmpty()) {
+            pauseAndDisable(client, "Server did not confirm maxed-book drop. Remaining item was left in inventory.");
+            return;
+        }
+        pendingDropInventoryIndex = -1;
+        pendingBookMerge = false;
+        notify(client, "Book reached " + SmartAnvilConfig.get().maxEnchantmentLines
+                + " enchantment lines and was dropped as configured.");
+        state = State.PREPARE;
     }
 
     private int[] choosePair(MinecraftClient client, SmartAnvilConfig cfg) {
@@ -451,6 +606,12 @@ public final class AnvilAutomation {
             pauseAndDisable(client, "Unsafe output destination; output was not taken.");
             return;
         }
+        ItemStack resultPreview = handler.getSlot(2).getStack().copy();
+        boolean shouldDropMaxedBook = cfg.autoRemoveMaxedBooks
+                && resultPreview.isOf(Items.ENCHANTED_BOOK)
+                && resultPreview.get(net.minecraft.component.DataComponentTypes.STORED_ENCHANTMENTS) != null
+                && resultPreview.get(net.minecraft.component.DataComponentTypes.STORED_ENCHANTMENTS).getSize()
+                        >= cfg.maxEnchantmentLines;
         client.interactionManager.clickSlot(handler.syncId, 2, 0, SlotActionType.PICKUP, client.player);
         client.interactionManager.clickSlot(handler.syncId, emptyHandlerSlot, 0,
                 SlotActionType.PICKUP, client.player);
@@ -458,9 +619,13 @@ public final class AnvilAutomation {
         leftRefreshUsed = false;
         leftInventoryIndex = -1;
         rightInventoryIndex = -1;
+        pendingBookMerge = false;
         if (equippedArmorSlot >= 5 && equippedArmorSlot <= 8) {
             resultInventoryIndex = emptyInventoryIndex;
             state = State.OPEN_INVENTORY_TO_RESTORE;
+        } else if (shouldDropMaxedBook) {
+            pendingDropInventoryIndex = emptyInventoryIndex;
+            state = State.DROP_MAXED_BOOK;
         } else {
             state = State.PREPARE;
         }
