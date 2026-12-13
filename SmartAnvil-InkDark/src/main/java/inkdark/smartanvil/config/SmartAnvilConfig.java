@@ -22,7 +22,7 @@ public final class SmartAnvilConfig {
     /** Master switch for Smart Anvil automation; OFF by default for safety. */
     public boolean enabled = false;
     /** Config schema version used for one-time migrations. */
-    public int configVersion = 0;
+    public int configVersion = 2;
     /** Maximum block distance used by the future anvil locator. */
     public int anvilSearchRadius = 8;
     public Mode mode = Mode.SMART;
@@ -34,7 +34,7 @@ public final class SmartAnvilConfig {
     /** Maximum distinct enchantment IDs allowed on a book candidate; higher-count books are ignored, never deleted. */
     public int maxBookEnchantments = 4;
     public int maxTotalEnchantmentLevels = 100;
-    public boolean autoRemoveMaxedBooks = true;
+    public boolean autoRemoveMaxedBooks = false;
     public boolean preserveCompatibleEnchantments = true;
     public boolean requireEnoughExperience = true;
     public boolean showStatusMessages = true;
@@ -50,12 +50,11 @@ public final class SmartAnvilConfig {
                     if (loaded != null) INSTANCE = loaded;
                 }
             } else save();
-            // One-time migration: older configs predate the explicit user approval
-            // to drop completed books. Enable it for this update, then preserve
-            // subsequent in-game ON/OFF choices.
-            if (INSTANCE.configVersion < 1) {
-                INSTANCE.autoRemoveMaxedBooks = true;
-                INSTANCE.configVersion = 1;
+            // One-time migration: completed enchanted books must remain in inventory.
+            // Override the previous auto-drop setting, including old persisted configs.
+            if (INSTANCE.configVersion < 2) {
+                INSTANCE.autoRemoveMaxedBooks = false;
+                INSTANCE.configVersion = 2;
             }
             INSTANCE.sanitize();
             save();
@@ -83,6 +82,7 @@ public final class SmartAnvilConfig {
         if (mode == null) mode = Mode.SMART;
         if (sidePriority == null) sidePriority = SidePriority.LEFT;
         if (removalMode == null) removalMode = RemovalMode.NONE;
+        autoRemoveMaxedBooks = false;
         if (enchantmentPriorityCsv == null) enchantmentPriorityCsv = "";
     }
 }
