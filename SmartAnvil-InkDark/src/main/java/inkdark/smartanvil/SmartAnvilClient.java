@@ -13,6 +13,7 @@ import org.lwjgl.glfw.GLFW;
 public final class SmartAnvilClient implements ClientModInitializer {
     public static final String MOD_ID = "smartanvil";
     private static KeyBinding openConfigKey;
+    private static KeyBinding toggleAutomationKey;
     private static KeyBinding emergencyStopKey;
 
     @Override
@@ -21,6 +22,9 @@ public final class SmartAnvilClient implements ClientModInitializer {
         openConfigKey = KeyBindingHelper.registerKeyBinding(new KeyBinding(
                 "key.smartanvil.open_config", InputUtil.Type.KEYSYM,
                 GLFW.GLFW_KEY_O, KeyBinding.Category.MISC));
+        toggleAutomationKey = KeyBindingHelper.registerKeyBinding(new KeyBinding(
+                "key.smartanvil.toggle_enabled", InputUtil.Type.KEYSYM,
+                GLFW.GLFW_KEY_K, KeyBinding.Category.MISC));
         emergencyStopKey = KeyBindingHelper.registerKeyBinding(new KeyBinding(
                 "key.smartanvil.emergency_stop", InputUtil.Type.KEYSYM,
                 GLFW.GLFW_KEY_F8, KeyBinding.Category.MISC));
@@ -30,6 +34,8 @@ public final class SmartAnvilClient implements ClientModInitializer {
                 if (client.player != null)
                     client.setScreen(new SmartAnvilConfigScreen(client.currentScreen));
             }
+            while (toggleAutomationKey.wasPressed())
+                AnvilAutomation.get().toggleEnabled(client);
             while (emergencyStopKey.wasPressed())
                 AnvilAutomation.get().emergencyStop(client);
 
