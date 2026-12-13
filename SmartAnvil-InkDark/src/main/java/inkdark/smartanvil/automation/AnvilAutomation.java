@@ -69,6 +69,26 @@ public final class AnvilAutomation {
         }
     }
 
+    /** Toggle the master switch from the remappable Controls keybinding. */
+    public void toggleEnabled(MinecraftClient client) {
+        SmartAnvilConfig cfg = SmartAnvilConfig.get();
+        cfg.enabled = !cfg.enabled;
+        SmartAnvilConfig.save();
+
+        if (cfg.enabled) {
+            // Start from a clean state; never resume a stale inventory/path step.
+            stop(client, true);
+            state = State.SEARCH;
+            ticks = 0;
+            resultWaitTicks = 0;
+            leftRefreshUsed = false;
+            notify(client, "Automation enabled. Press the toggle key again to turn it off; F8 is emergency stop.");
+        } else {
+            stop(client, true);
+            notify(client, "Automation disabled.");
+        }
+    }
+
     public void emergencyStop(MinecraftClient client) {
         SmartAnvilConfig.get().enabled = false;
         SmartAnvilConfig.save();
