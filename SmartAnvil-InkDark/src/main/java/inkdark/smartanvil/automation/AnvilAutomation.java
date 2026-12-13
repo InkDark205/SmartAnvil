@@ -7,6 +7,11 @@ import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.gui.screen.ingame.InventoryScreen;
 import net.minecraft.entity.EquipmentSlot;
 import net.minecraft.item.ItemStack;
+import net.minecraft.enchantment.Enchantment;
+import net.minecraft.enchantment.EnchantmentHelper;
+import net.minecraft.registry.entry.RegistryEntry;
+import java.util.ArrayList;
+import java.util.List;
 import net.minecraft.item.Items;
 import net.minecraft.screen.AnvilScreenHandler;
 import net.minecraft.screen.PlayerScreenHandler;
@@ -219,10 +224,34 @@ public final class AnvilAutomation {
                 if (book.isEmpty() || !book.isOf(Items.ENCHANTED_BOOK)) continue;
                 var stored = book.get(net.minecraft.component.DataComponentTypes.STORED_ENCHANTMENTS);
                 if (stored == null || stored.isEmpty()) continue;
-                int score = stored.getSize() * 100 - lines * 5 - i;
+
+                // Reject cluttered books before considering them as an anvil input.
+                // This only excludes them from selection; it never deletes or moves them.
+                if (stored.getSize() > cfg.maxBookEnchantments) continue;
+
+                List<RegistryEntry<Enchantment>> applicable = new ArrayList<>();
+                List<RegistryEntry<Enchantment>> existing = new ArrayList<>(target.getEnchantments().getEnchantments());
+                for (RegistryEntry<Enchantment> enchantment : stored.getEnchantments()) {
+                    String enchantmentId = enchantment.getKey()
+                            .map(key -> key.getValue().toString())
+                            .orElse("");
+                    if (enchantmentId.isBlank()) continue; // Cannot safely identify this enchantment.
+                    if (!enchantment.value().isAcceptableItem(target)) continue;
+                    if (!EnchantmentHelper.isCompatible(existing, enchantment)) continue;
+                    applicable.add(enchantment);
+                }
+                // A book is useful only if at least one identified enchantment can apply.
+                if (applicable.isEmpty()) continue;
+
+                String ids = applicable.stream()
+                        .map(entry -> entry.getKey().map(key -> key.getValue().toString()).orElse(""))
+                        .filter(id -> !id.isBlank())
+                        .reduce((left, right) -> left + "," + right)
+                        .orElse("");
+                int score = applicable.size() * 100 - lines * 5 - i;
                 if (cfg.mode == SmartAnvilConfig.Mode.PRIORITY) {
                     String csv = cfg.enchantmentPriorityCsv == null ? "" : cfg.enchantmentPriorityCsv;
-                    int rank = stored.getEnchantments().stream()
+                    int rank = applicable.stream()
                             .map(entry -> entry.getKey().map(key -> key.getValue().toString()).orElse(""))
                             .mapToInt(id -> priorityRank(csv, id))
                             .filter(value -> value >= 0)
