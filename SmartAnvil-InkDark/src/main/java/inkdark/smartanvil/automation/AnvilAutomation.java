@@ -4,10 +4,12 @@ import inkdark.smartanvil.config.SmartAnvilConfig;
 import net.minecraft.block.BlockState;
 import net.minecraft.block.Blocks;
 import net.minecraft.client.MinecraftClient;
+import net.minecraft.client.gui.screen.ingame.InventoryScreen;
+import net.minecraft.entity.EquipmentSlot;
 import net.minecraft.item.ItemStack;
 import net.minecraft.item.Items;
 import net.minecraft.screen.AnvilScreenHandler;
-import net.minecraft.screen.ScreenHandler;
+import net.minecraft.screen.PlayerScreenHandler;
 import net.minecraft.screen.slot.SlotActionType;
 import net.minecraft.util.Hand;
 import net.minecraft.util.hit.BlockHitResult;
@@ -20,13 +22,14 @@ import java.lang.reflect.Method;
 
 /**
  * Client-side, server-authoritative anvil workflow.
- *
- * The server remains authoritative for enchantment compatibility, XP cost and
- * the actual output. This controller only moves existing inventory stacks and
- * takes a result after the server has populated the output slot.
+ * Equipped armor is only moved through the normal player inventory handler,
+ * and is restored to its equipment slot after a successful combine.
  */
 public final class AnvilAutomation {
-    private enum State { SEARCH, WALK, OPEN, PREPARE, WAIT_RESULT, TAKE_RESULT, PAUSE }
+    private enum State {
+        SEARCH, WALK, OPEN, PREPARE, WAIT_RESULT, TAKE_RESULT,
+        ARMOR_TO_INVENTORY, OPEN_INVENTORY_TO_RESTORE, RESTORE_ARMOR, PAUSE
+    }
     private static final AnvilAutomation INSTANCE = new AnvilAutomation();
 
     private State state = State.SEARCH;
@@ -38,6 +41,9 @@ public final class AnvilAutomation {
     private int leftInventoryIndex = -1;
     private int rightInventoryIndex = -1;
     private int expectedSyncId = -1;
+    private int equippedArmorSlot = -1;
+    private int armorInventoryIndex = -1;
+    private int resultInventoryIndex = -1;
     private String lastNotice = "";
 
     private AnvilAutomation() {}
@@ -53,7 +59,10 @@ public final class AnvilAutomation {
         if (++ticks < Math.max(1, cfg.actionDelayTicks)) return;
         ticks = 0;
 
-        if (client.currentScreen != null && !(client.player.currentScreenHandler instanceof AnvilScreenHandler)) {
+        boolean inventoryTransferState = state == State.ARMOR_TO_INVENTORY || state == State.RESTORE_ARMOR;
+        if (client.currentScreen != null
+                && !(client.player.currentScreenHandler instanceof AnvilScreenHandler)
+                && !(inventoryTransferState && client.currentScreen instanceof InventoryScreen)) {
             pauseAndDisable(client, "Automation stopped because another screen was opened.");
             return;
         }
@@ -65,6 +74,9 @@ public final class AnvilAutomation {
             case PREPARE -> prepareInputs(client, cfg);
             case WAIT_RESULT -> waitForResult(client, cfg);
             case TAKE_RESULT -> takeResult(client, cfg);
+            case ARMOR_TO_INVENTORY -> moveEquippedArmorToInventory(client);
+            case OPEN_INVENTORY_TO_RESTORE -> openInventoryToRestore(client);
+            case RESTORE_ARMOR -> restoreEquippedArmor(client);
             case PAUSE -> { }
         }
     }
@@ -76,12 +88,12 @@ public final class AnvilAutomation {
         SmartAnvilConfig.save();
 
         if (cfg.enabled) {
-            // Start from a clean state; never resume a stale inventory/path step.
             stop(client, true);
             state = State.SEARCH;
             ticks = 0;
             resultWaitTicks = 0;
             leftRefreshUsed = false;
+            equippedArmorSlot = armorInventoryIndex = resultInventoryIndex = -1;
             notify(client, "Automation enabled. Press the toggle key again to turn it off; F8 is emergency stop.");
         } else {
             stop(client, true);
@@ -161,7 +173,15 @@ public final class AnvilAutomation {
         if (!handler.getSlot(0).hasStack() && !handler.getSlot(1).hasStack()) {
             int[] pair = choosePair(client, cfg);
             if (pair == null) {
-                pauseAndDisable(client, "No safe enchantment item/book pair found. No items were moved.");
+                int armorSlot = findEligibleEquippedArmorSlot(client, cfg);
+                if (armorSlot >= 0 && findEmptyInventorySlot(client) >= 0) {
+                    equippedArmorSlot = armorSlot;
+                    beginArmorTransfer(client);
+                    return;
+                }
+                pauseAndDisable(client, armorSlot >= 0
+                        ? "Equipped armor can be used, but no empty inventory slot is available to remove it safely."
+                        : "No safe item/book pair found in inventory or removable equipped armor. No items were moved.");
                 return;
             }
             leftInventoryIndex = pair[0];
@@ -189,13 +209,10 @@ public final class AnvilAutomation {
         var inv = client.player.getInventory();
         int bestTarget = -1, bestBook = -1;
         int bestScore = Integer.MIN_VALUE;
-        // Only the 36 normal player inventory slots map to AnvilScreenHandler.
         for (int i = 0; i < Math.min(36, inv.size()); i++) {
             ItemStack target = inv.getStack(i);
-            if (target.isEmpty() || target.isOf(Items.ENCHANTED_BOOK)
-                    || (!target.isEnchantable() && !target.isDamageable())) continue;
+            if (!isEligibleTarget(target, cfg)) continue;
             int lines = target.getEnchantments().getSize();
-            if (lines >= cfg.maxEnchantmentLines && !leftRefreshUsed) continue;
             for (int j = 0; j < Math.min(36, inv.size()); j++) {
                 if (i == j) continue;
                 ItemStack book = inv.getStack(j);
@@ -205,8 +222,6 @@ public final class AnvilAutomation {
                 int score = stored.getSize() * 100 - lines * 5 - i;
                 if (cfg.mode == SmartAnvilConfig.Mode.PRIORITY) {
                     String csv = cfg.enchantmentPriorityCsv == null ? "" : cfg.enchantmentPriorityCsv;
-                    // Rank every enchantment on the book by exact registry ID.
-                    // The best (lowest) configured rank determines the book's priority.
                     int rank = stored.getEnchantments().stream()
                             .map(entry -> entry.getKey().map(key -> key.getValue().toString()).orElse(""))
                             .mapToInt(id -> priorityRank(csv, id))
@@ -219,6 +234,127 @@ public final class AnvilAutomation {
         }
         if (bestTarget < 0) return null;
         return new int[]{bestTarget, bestBook};
+    }
+
+    private boolean isEligibleTarget(ItemStack stack, SmartAnvilConfig cfg) {
+        if (stack.isEmpty() || stack.isOf(Items.ENCHANTED_BOOK)
+                || (!stack.isEnchantable() && !stack.isDamageable())) return false;
+        int lines = stack.getEnchantments().getSize();
+        return lines < cfg.maxEnchantmentLines || leftRefreshUsed;
+    }
+
+    private int findEligibleEquippedArmorSlot(MinecraftClient client, SmartAnvilConfig cfg) {
+        PlayerScreenHandler playerHandler = client.player.playerScreenHandler;
+        for (int slotId = 5; slotId <= 8; slotId++) {
+            var slot = playerHandler.getSlot(slotId);
+            ItemStack armor = slot.getStack();
+            if (!isEligibleTarget(armor, cfg) || !slot.canTakeItems(client.player)) continue;
+            boolean hasBook = false;
+            for (int i = 0; i < Math.min(36, client.player.getInventory().size()); i++) {
+                ItemStack book = client.player.getInventory().getStack(i);
+                if (!book.isOf(Items.ENCHANTED_BOOK)) continue;
+                var stored = book.get(net.minecraft.component.DataComponentTypes.STORED_ENCHANTMENTS);
+                if (stored != null && !stored.isEmpty()) { hasBook = true; break; }
+            }
+            if (hasBook) return slotId;
+        }
+        return -1;
+    }
+
+    /** Closes the anvil and opens the ordinary inventory so the server validates armor removal. */
+    private void beginArmorTransfer(MinecraftClient client) {
+        client.player.closeHandledScreen();
+        client.setScreen(new InventoryScreen(client.player));
+        state = State.ARMOR_TO_INVENTORY;
+        ticks = 0;
+    }
+
+    private void moveEquippedArmorToInventory(MinecraftClient client) {
+        if (!(client.player.currentScreenHandler instanceof PlayerScreenHandler handler)
+                || !(client.currentScreen instanceof InventoryScreen)) return;
+        if (equippedArmorSlot < 5 || equippedArmorSlot > 8) {
+            pauseAndDisable(client, "Invalid equipped armor slot; no item was moved.");
+            return;
+        }
+        var armorSlot = handler.getSlot(equippedArmorSlot);
+        if (!armorSlot.hasStack() || !armorSlot.canTakeItems(client.player)) {
+            pauseAndDisable(client, "Equipped armor cannot be removed safely (possibly binding curse). No item was moved.");
+            return;
+        }
+        int emptyIndex = findEmptyInventorySlot(client);
+        int destinationSlot = playerScreenSlotForInventory(emptyIndex);
+        if (destinationSlot < 0 || !handler.getSlot(destinationSlot).getStack().isEmpty()) {
+            pauseAndDisable(client, "No verified empty inventory destination for equipped armor. No item was moved.");
+            return;
+        }
+        client.interactionManager.clickSlot(handler.syncId, equippedArmorSlot, 0, SlotActionType.PICKUP, client.player);
+        client.interactionManager.clickSlot(handler.syncId, destinationSlot, 0, SlotActionType.PICKUP, client.player);
+        if (!handler.getCursorStack().isEmpty()) {
+            // Try to put the cursor stack back into its original equipment slot.
+            client.interactionManager.clickSlot(handler.syncId, equippedArmorSlot, 0, SlotActionType.PICKUP, client.player);
+            if (!handler.getCursorStack().isEmpty()) {
+                pauseAndDisable(client, "Armor transfer was rejected; cursor still holds an item. Inventory screen left open for manual recovery.");
+                return;
+            }
+            pauseAndDisable(client, "Armor transfer was rejected by the server. Original equipment slot restored.");
+            return;
+        }
+        if (!handler.getSlot(destinationSlot).hasStack()) {
+            pauseAndDisable(client, "Armor transfer could not be verified. Check the inventory before restarting.");
+            return;
+        }
+        armorInventoryIndex = emptyIndex;
+        client.setScreen(null);
+        state = State.OPEN;
+        expectedSyncId = -1;
+    }
+
+    private void openInventoryToRestore(MinecraftClient client) {
+        if (!(client.player.currentScreenHandler instanceof AnvilScreenHandler)) return;
+        client.player.closeHandledScreen();
+        client.setScreen(new InventoryScreen(client.player));
+        state = State.RESTORE_ARMOR;
+        ticks = 0;
+    }
+
+    private void restoreEquippedArmor(MinecraftClient client) {
+        if (!(client.player.currentScreenHandler instanceof PlayerScreenHandler handler)
+                || !(client.currentScreen instanceof InventoryScreen)) return;
+        if (equippedArmorSlot < 5 || equippedArmorSlot > 8
+                || resultInventoryIndex < 0 || resultInventoryIndex >= 36) {
+            finishInventoryRestore(client, "Armor result could not be re-equipped automatically; it remains safely in inventory.");
+            return;
+        }
+        int sourceSlot = playerScreenSlotForInventory(resultInventoryIndex);
+        if (sourceSlot < 0 || !handler.getSlot(sourceSlot).hasStack()
+                || !handler.getSlot(equippedArmorSlot).getStack().isEmpty()
+                || !handler.getSlot(equippedArmorSlot).canInsert(handler.getSlot(sourceSlot).getStack())) {
+            finishInventoryRestore(client, "Armor result could not be safely re-equipped; it remains in inventory.");
+            return;
+        }
+        client.interactionManager.clickSlot(handler.syncId, sourceSlot, 0, SlotActionType.PICKUP, client.player);
+        client.interactionManager.clickSlot(handler.syncId, equippedArmorSlot, 0, SlotActionType.PICKUP, client.player);
+        if (!handler.getCursorStack().isEmpty()) {
+            client.interactionManager.clickSlot(handler.syncId, sourceSlot, 0, SlotActionType.PICKUP, client.player);
+            finishInventoryRestore(client, "Could not verify armor re-equipping; item was returned to inventory if accepted.");
+            return;
+        }
+        finishInventoryRestore(client, "Successfully enchanted equipped armor and re-equipped it.");
+    }
+
+    private void finishInventoryRestore(MinecraftClient client, String message) {
+        client.setScreen(null);
+        equippedArmorSlot = -1;
+        armorInventoryIndex = -1;
+        resultInventoryIndex = -1;
+        state = State.SEARCH;
+        expectedSyncId = -1;
+        notify(client, message);
+    }
+
+    private int playerScreenSlotForInventory(int inventoryIndex) {
+        if (inventoryIndex < 0 || inventoryIndex >= 36) return -1;
+        return inventoryIndex < 9 ? 36 + inventoryIndex : inventoryIndex;
     }
 
     /** Returns the zero-based exact-match rank in the configured comma-separated priority list. */
@@ -245,8 +381,6 @@ public final class AnvilAutomation {
         if (!(client.player.currentScreenHandler instanceof AnvilScreenHandler handler)) return;
         if (handler.syncId != expectedSyncId) { stop(client, true); return; }
         if (!handler.getSlot(2).hasStack()) {
-            // Elapsed client ticks are not combine attempts. Never refresh or
-            // return either input merely because time passed.
             if (++resultWaitTicks >= 100) {
                 pauseAndDisable(client, "The anvil produced no result. Inputs were left untouched; inspect the anvil before restarting.");
             }
@@ -271,7 +405,6 @@ public final class AnvilAutomation {
         }
         int emptyHandlerSlot = inventoryToHandlerSlot(emptyInventoryIndex);
         if (emptyHandlerSlot < 0) {
-            // Validate the destination before clicking the output.
             pauseAndDisable(client, "Unsafe output destination; output was not taken.");
             return;
         }
@@ -282,7 +415,12 @@ public final class AnvilAutomation {
         leftRefreshUsed = false;
         leftInventoryIndex = -1;
         rightInventoryIndex = -1;
-        state = State.PREPARE;
+        if (equippedArmorSlot >= 5 && equippedArmorSlot <= 8) {
+            resultInventoryIndex = emptyInventoryIndex;
+            state = State.OPEN_INVENTORY_TO_RESTORE;
+        } else {
+            state = State.PREPARE;
+        }
     }
 
     private int findEmptyInventorySlot(MinecraftClient client) {
@@ -293,7 +431,6 @@ public final class AnvilAutomation {
         return -1;
     }
 
-    /** Maps only main inventory/hotbar indices to AnvilScreenHandler slots. */
     private int inventoryToHandlerSlot(int inventoryIndex) {
         if (inventoryIndex < 0 || inventoryIndex >= 36) return -1;
         return inventoryIndex < 9 ? 30 + inventoryIndex : 3 + inventoryIndex - 9;
@@ -312,7 +449,6 @@ public final class AnvilAutomation {
             Class<?> api = Class.forName("baritone.api.BaritoneAPI");
             Object provider = api.getMethod("getProvider").invoke(null);
             Object baritone = provider.getClass().getMethod("getPrimaryBaritone").invoke(provider);
-            // Never replace a route or active custom goal owned by the user/another mod.
             Object pathing = baritone.getClass().getMethod("getPathingBehavior").invoke(baritone);
             Object isPathing = pathing.getClass().getMethod("isPathing").invoke(pathing);
             if (Boolean.TRUE.equals(isPathing)) return false;
@@ -320,10 +456,7 @@ public final class AnvilAutomation {
             try {
                 Object active = process.getClass().getMethod("isActive").invoke(process);
                 if (Boolean.TRUE.equals(active)) return false;
-            } catch (NoSuchMethodException ignored) {
-                // If this Baritone version exposes no active-state query, pathing
-                // state above is still checked before issuing our custom goal.
-            }
+            } catch (NoSuchMethodException ignored) { }
             Class<?> goalClass = Class.forName("baritone.api.pathing.goals.GoalBlock");
             Constructor<?> constructor = goalClass.getConstructor(int.class, int.class, int.class);
             Object goal = constructor.newInstance(pos.getX(), pos.getY(), pos.getZ());
@@ -345,9 +478,7 @@ public final class AnvilAutomation {
             Object baritone = provider.getClass().getMethod("getPrimaryBaritone").invoke(provider);
             Object process = baritone.getClass().getMethod("getCustomGoalProcess").invoke(baritone);
             process.getClass().getMethod("cancel").invoke(process);
-        } catch (ReflectiveOperationException | LinkageError ignored) {
-            // The optional Baritone integration must never crash the client.
-        }
+        } catch (ReflectiveOperationException | LinkageError ignored) { }
         pathStartedByUs = false;
     }
 
