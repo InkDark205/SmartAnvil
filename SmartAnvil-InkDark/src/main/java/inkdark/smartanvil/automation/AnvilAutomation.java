@@ -229,17 +229,7 @@ public final class AnvilAutomation {
                 // This only excludes them from selection; it never deletes or moves them.
                 if (stored.getSize() > cfg.maxBookEnchantments) continue;
 
-                List<RegistryEntry<Enchantment>> applicable = new ArrayList<>();
-                List<RegistryEntry<Enchantment>> existing = new ArrayList<>(target.getEnchantments().getEnchantments());
-                for (RegistryEntry<Enchantment> enchantment : stored.getEnchantments()) {
-                    String enchantmentId = enchantment.getKey()
-                            .map(key -> key.getValue().toString())
-                            .orElse("");
-                    if (enchantmentId.isBlank()) continue; // Cannot safely identify this enchantment.
-                    if (!enchantment.value().isAcceptableItem(target)) continue;
-                    if (!EnchantmentHelper.isCompatible(existing, enchantment)) continue;
-                    applicable.add(enchantment);
-                }
+                List<RegistryEntry<Enchantment>> applicable = getApplicableEnchantments(target, stored.getEnchantments());
                 // A book is useful only if at least one identified enchantment can apply.
                 if (applicable.isEmpty()) continue;
 
@@ -265,6 +255,26 @@ public final class AnvilAutomation {
         return new int[]{bestTarget, bestBook};
     }
 
+    /**
+     * Returns only enchantments whose registry ID can be read, whose item predicate
+     * accepts the target, and which do not conflict with enchantments already on it.
+     * Shared by inventory and equipped-armor candidate selection.
+     */
+    private List<RegistryEntry<Enchantment>> getApplicableEnchantments(
+            ItemStack target, net.minecraft.component.type.ItemEnchantmentsComponent storedEnchantments) {
+        List<RegistryEntry<Enchantment>> applicable = new ArrayList<>();
+        List<RegistryEntry<Enchantment>> existing =
+                new ArrayList<>(target.getEnchantments().getEnchantments());
+        for (RegistryEntry<Enchantment> enchantment : storedEnchantments.getEnchantments()) {
+            String id = enchantment.getKey().map(key -> key.getValue().toString()).orElse("");
+            if (id.isBlank()) continue;
+            if (!enchantment.value().isAcceptableItem(target)) continue;
+            if (!EnchantmentHelper.isCompatible(existing, enchantment)) continue;
+            applicable.add(enchantment);
+        }
+        return applicable;
+    }
+
     private boolean isEligibleTarget(ItemStack stack, SmartAnvilConfig cfg) {
         if (stack.isEmpty() || stack.isOf(Items.ENCHANTED_BOOK)
                 || (!stack.isEnchantable() && !stack.isDamageable())) return false;
@@ -278,14 +288,18 @@ public final class AnvilAutomation {
             var slot = playerHandler.getSlot(slotId);
             ItemStack armor = slot.getStack();
             if (!isEligibleTarget(armor, cfg) || !slot.canTakeItems(client.player)) continue;
-            boolean hasBook = false;
+            boolean hasCompatibleBook = false;
             for (int i = 0; i < Math.min(36, client.player.getInventory().size()); i++) {
                 ItemStack book = client.player.getInventory().getStack(i);
                 if (!book.isOf(Items.ENCHANTED_BOOK)) continue;
                 var stored = book.get(net.minecraft.component.DataComponentTypes.STORED_ENCHANTMENTS);
-                if (stored != null && !stored.isEmpty()) { hasBook = true; break; }
+                if (stored == null || stored.isEmpty() || stored.getSize() > cfg.maxBookEnchantments) continue;
+                if (!getApplicableEnchantments(armor, stored.getEnchantments()).isEmpty()) {
+                    hasCompatibleBook = true;
+                    break;
+                }
             }
-            if (hasBook) return slotId;
+            if (hasCompatibleBook) return slotId;
         }
         return -1;
     }
