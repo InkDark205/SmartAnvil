@@ -255,8 +255,7 @@ public final class AnvilAutomation {
             ItemStack leftBook = inventory.getStack(left);
             var leftData = leftBook.get(net.minecraft.component.DataComponentTypes.STORED_ENCHANTMENTS);
             if (leftBook.isEmpty() || !leftBook.isOf(Items.ENCHANTED_BOOK)
-                    || leftData == null || leftData.isEmpty()
-                    || leftData.getSize() >= cfg.maxEnchantmentLines) continue;
+                    || leftData == null || leftData.isEmpty()) continue;
 
             for (int right = 0; right < Math.min(36, inventory.size()); right++) {
                 if (left == right) continue;
