@@ -78,6 +78,13 @@ public final class SmartAnvilConfigScreen extends Screen {
         }).dimensions(left, y, 310, 20).build());
 
         y += 27;
+        addDrawableChild(ButtonWidget.builder(bookLimitLabel(), button -> {
+            cfg.maxBookEnchantments = cfg.maxBookEnchantments >= 8 ? 1 : cfg.maxBookEnchantments + 1;
+            button.setMessage(bookLimitLabel());
+            SmartAnvilConfig.save();
+        }).dimensions(left, y, 310, 20).build());
+
+        y += 27;
         addDrawableChild(ButtonWidget.builder(levelsLabel(), button -> {
             cfg.maxTotalEnchantmentLevels = cfg.maxTotalEnchantmentLevels >= 100
                     ? 10 : cfg.maxTotalEnchantmentLevels + 10;
@@ -130,6 +137,10 @@ public final class SmartAnvilConfigScreen extends Screen {
 
     private Text linesLabel() {
         return Text.literal("Max enchantment lines: " + cfg.maxEnchantmentLines);
+    }
+
+    private Text bookLimitLabel() {
+        return Text.literal("Max enchantments per book: " + cfg.maxBookEnchantments);
     }
 
     private Text levelsLabel() {
