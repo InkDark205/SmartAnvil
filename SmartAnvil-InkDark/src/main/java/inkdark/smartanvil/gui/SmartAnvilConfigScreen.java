@@ -93,13 +93,6 @@ public final class SmartAnvilConfigScreen extends Screen {
         }).dimensions(left, y, 310, 20).build());
 
         y += 27;
-        addDrawableChild(ButtonWidget.builder(autoRemoveLabel(), button -> {
-            cfg.autoRemoveMaxedBooks = !cfg.autoRemoveMaxedBooks;
-            button.setMessage(autoRemoveLabel());
-            SmartAnvilConfig.save();
-        }).dimensions(left, y, 310, 20).build());
-
-        y += 27;
         addDrawableChild(ButtonWidget.builder(statusLabel(), button -> {
             cfg.showStatusMessages = !cfg.showStatusMessages;
             button.setMessage(statusLabel());
@@ -145,10 +138,6 @@ public final class SmartAnvilConfigScreen extends Screen {
 
     private Text levelsLabel() {
         return Text.literal("Max total enchantment levels: " + cfg.maxTotalEnchantmentLevels);
-    }
-
-    private Text autoRemoveLabel() {
-        return Text.literal("Auto-remove maxed books: " + (cfg.autoRemoveMaxedBooks ? "ON" : "OFF"));
     }
 
     private Text statusLabel() {
