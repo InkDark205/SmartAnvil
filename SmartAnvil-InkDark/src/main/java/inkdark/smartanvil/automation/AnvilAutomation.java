@@ -261,7 +261,7 @@ public final class AnvilAutomation {
      * Shared by inventory and equipped-armor candidate selection.
      */
     private List<RegistryEntry<Enchantment>> getApplicableEnchantments(
-            ItemStack target, net.minecraft.component.type.ItemEnchantmentsComponent storedEnchantments) {
+            ItemStack target, java.util.Set<RegistryEntry<Enchantment>> storedEnchantments) {
         List<RegistryEntry<Enchantment>> applicable = new ArrayList<>();
         List<RegistryEntry<Enchantment>> existing =
                 new ArrayList<>(target.getEnchantments().getEnchantments());
